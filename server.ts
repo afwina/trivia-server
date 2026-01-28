@@ -1,8 +1,8 @@
-import {WebSocket, WebSocketServer} from 'ws';
+import {WebSocket, WebSocketServer, type RawData} from 'ws';
 import express from 'express';
 
-const restPort = 66535
-const wsPort = 66534
+const restPort = 65535
+const wsPort = 65534
 
 const minPlayers = 1
 const maxPlayers = 8
@@ -15,12 +15,22 @@ const wss = new WebSocketServer({port: wsPort});
 const matchMap = new Map<string, MatchData>();
 
 
-rest.post('/start', (req, res)=> {
+rest.post('/request', (req, res)=> {
   // POST StartMatch. Generate match data, generates a match code, sends to game-client. 
   // Also send game-client code so it can be recognized as a game-client when connecting
-  let code = getRandomCode(5)
-  res.status(201)
-  res.send(code)
+  let code = getRandomCode(5);
+  let data = {
+  "success": true,
+  "status": 201,
+  "message": "Success",
+  "body": { 
+    "JoinCode": code
+   }
+  }
+
+  matchMap.set(code, new MatchData(code));
+
+  res.status(201).json(data);
 });
 
 rest.listen(restPort, () =>{
@@ -28,34 +38,46 @@ rest.listen(restPort, () =>{
 });
 
 wss.on('connection', ws => {
-    console.log("OPEN")
-    ws.on("gameClientJoin", (data) =>{})
-    ws.on("join", (data) =>{})
-    // ONJOIN
-    // on game client connect
-    // check matchid exists
-    // tag client as game
+    ws.on("message", (data)=> {
+      let wsEvent : ClientEvent;
+      wsEvent = JSON.parse(data.toString())
+      console.log(wsEvent)
 
-    // on player connect
-    // check match id exist
+      if (wsEvent.Event == "gameClientJoin"){
+        let md : MatchData | undefined
+        md = matchMap.get(wsEvent.Data);
+        if(md != undefined && md.state == "CONNECTING"){
+          md.gameClientId = wsEvent.ClientId;
+          let e = new ServerEvent();
+          e.Event = "gameClientJoinSuccess"
+          ws.send(JSON.stringify(e));
+        }
+        
+      } else if (wsEvent.Event == "join"){
+        let md : MatchData | undefined
+        md = matchMap.get(wsEvent.Data);
+        if(md != undefined && md.state == "CONNECTING"){
+          if (md.playerCount >= maxPlayers){
+            let e = new ServerEvent();
+            e.Event = "joinFailed"
+            ws.send(JSON.stringify(e));
+          }
+          else {
+            md.players[md.playerCount] = new PlayerData(wsEvent.ClientId);
+            md.playerCount++;
+            let e = new ServerEvent();
+            e.Event = "joinSuccess"
+            ws.send(JSON.stringify(e));
+          }
+        }
+      } else if (wsEvent.Event == "startMatch"){
 
-    // game sends question
-    // send question to players
-    // players returns choice
-    // choice sent to game
-    // game ends round
-    // player choices cleared 
-
-    // ONSTARTMATCH
-    ws.on("startMatch", (data) =>{})
+      }
+    })
+  });
 
 
-    // ONSTARTMATCH
-    ws.on("stacloseMatch", (data) =>{})
-});
-
-
-const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 function getRandomCode(length: number){
   const charactersLength = characters.length;
   let result = ""
@@ -69,14 +91,16 @@ function getRandomCode(length: number){
 class MatchData {
   matchCode : string;
   gameClientId : string;
-  connectedPlayers : PlayerData[];
+  players : PlayerData[];
   state : string;
+  playerCount : number;
 
   constructor(matchCode: string){
     this.matchCode = matchCode;
     this.gameClientId = "";
-    this.connectedPlayers = new Array(maxPlayers);
+    this.players = new Array(maxPlayers);
     this.state = "CONNECTING";
+    this.playerCount = 0;
   }
 }
 
@@ -85,5 +109,27 @@ class PlayerData {
 
   constructor(name:string){
     this.name = name
+  }
+}
+
+class ClientEvent{
+  Event : string;
+  ClientId: string;
+  Data : string;
+
+  constructor(){
+    this.Event = "";
+    this.ClientId = "";
+    this.Data = "";
+  }
+}
+
+class ServerEvent{
+  Event : string;
+  Data : string;
+
+  constructor(){
+    this.Event = "";
+    this.Data = "";
   }
 }
